@@ -67,7 +67,7 @@ async def sync_jira_activity(days_back: int = 7):
         while synced_count < MAX_SYNCED_ITEMS:
             try:
                 response = await client.get(
-                    f"{jira_url}/rest/api/3/search",
+                    f"{jira_url}/rest/api/3/search/jql",
                     auth=(jira_email, jira_token),
                     params={
                         "jql": f"updated >= -{days_back}d ORDER BY updated DESC",
