@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+slack-bolt
+supabase
+python-dotenv
+httpx
+sentence-transformers
