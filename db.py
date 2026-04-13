@@ -80,7 +80,7 @@ def _build_payload(
 def _upsert_message(payload: dict) -> None:
     get_supabase_client().table("messages").upsert(
         payload,
-        on_conflict="messages_unique",
+        on_conflict="source,channel,author,content,timestamp",
         ignore_duplicates=True,
     ).execute()
 
