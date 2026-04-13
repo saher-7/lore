@@ -108,3 +108,12 @@ async def recent(limit: int = 20, x_admin_key: str | None = Header(default=None)
 @app.get("/health")
 async def health():
     return {"status": "running"}
+
+
+@app.get("/debug/jira")
+async def debug_jira():
+    return {
+        "jira_url": os.getenv("JIRA_URL", "NOT SET"),
+        "jira_email": os.getenv("JIRA_EMAIL", "NOT SET"),
+        "jira_token_set": bool(os.getenv("JIRA_TOKEN")),
+    }
