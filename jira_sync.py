@@ -42,10 +42,6 @@ def parse_jira_timestamp(ts_str: str) -> str:
 
 
 async def sync_jira_activity(days_back: int = 7):
-    """
-    Sync Jira tickets and their comments updated in the last N days.
-    Caps writes to 500 records per run to avoid runaway syncs.
-    """
     jira_url = os.getenv("JIRA_URL", "").rstrip("/")
     jira_email = os.getenv("JIRA_EMAIL", "")
     jira_token = os.getenv("JIRA_TOKEN", "")
@@ -60,24 +56,23 @@ async def sync_jira_activity(days_back: int = 7):
 
     synced_count = 0
     fetched_issues = 0
-    total_available = 0
-    start_at = 0
+    next_page_token = None
 
     async with httpx.AsyncClient(timeout=30.0) as client:
         while synced_count < MAX_SYNCED_ITEMS:
+            params = {
+                "jql": f"project in projectsWhereUserHasPermission('BROWSE') AND updated >= -{days_back}d ORDER BY updated DESC",
+                "maxResults": PAGE_SIZE,
+                "fields": "summary,comment,assignee,status,updated,created,reporter,priority,issuetype",
+            }
+            if next_page_token:
+                params["nextPageToken"] = next_page_token
+
             try:
                 response = await client.get(
                     f"{jira_url}/rest/api/3/search/jql",
                     auth=(jira_email, jira_token),
-                    params={
-                        "jql": f"updated >= -{days_back}d ORDER BY updated DESC",
-                        "startAt": start_at,
-                        "maxResults": PAGE_SIZE,
-                        "fields": (
-                            "summary,comment,assignee,status,updated,created,"
-                            "reporter,priority,issuetype"
-                        ),
-                    },
+                    params=params,
                 )
                 response.raise_for_status()
             except httpx.HTTPError as exc:
@@ -86,7 +81,8 @@ async def sync_jira_activity(days_back: int = 7):
 
             payload = response.json()
             issues = payload.get("issues", [])
-            total_available = payload.get("total", 0)
+            is_last = payload.get("isLast", True)
+            next_page_token = payload.get("nextPageToken")
 
             if not issues:
                 break
@@ -130,9 +126,7 @@ async def sync_jira_activity(days_back: int = 7):
                     if synced_count >= MAX_SYNCED_ITEMS:
                         break
 
-                    comment_author = (comment.get("author") or {}).get(
-                        "displayName", "Unknown"
-                    )
+                    comment_author = (comment.get("author") or {}).get("displayName", "Unknown")
                     body = comment.get("body", "")
                     if isinstance(body, dict):
                         body = extract_text(body)
@@ -150,15 +144,10 @@ async def sync_jira_activity(days_back: int = 7):
                     )
                     synced_count += 1
 
-            start_at += PAGE_SIZE
-            if start_at >= total_available or fetched_issues >= MAX_SYNCED_ITEMS:
+            if is_last or not next_page_token:
                 break
 
-    logger.info(
-        "Jira sync complete. Saved %s entries from %s available issues.",
-        synced_count,
-        total_available,
-    )
+    logger.info("Jira sync complete. Saved %s entries.", synced_count)
     return {
         "synced": synced_count,
         "issues_fetched": fetched_issues,
