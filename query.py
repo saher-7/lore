@@ -71,6 +71,7 @@ async def answer_query(question: str) -> str:
     if not results:
         return NO_RELEVANT_RESULTS_MESSAGE
 
+    try:
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(
                 HF_API_URL,
