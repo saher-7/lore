@@ -10,7 +10,7 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-GROQ_MODEL = "llama3-8b-8192"
+GROQ_MODEL = "llama-3.1-8b-instant"
 NO_RELEVANT_RESULTS_MESSAGE = (
     "I couldn't find anything relevant in your organization's history for that question."
 )
