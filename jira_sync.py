@@ -61,7 +61,7 @@ async def sync_jira_activity(days_back: int = 7):
     async with httpx.AsyncClient(timeout=30.0) as client:
         while synced_count < MAX_SYNCED_ITEMS:
             params = {
-                "jql": f"project in projectsWhereUserHasPermission('BROWSE') AND updated >= -{days_back}d ORDER BY updated DESC",
+                "jql": f"project = LT ORDER BY updated DESC",
                 "maxResults": PAGE_SIZE,
                 "fields": "summary,comment,assignee,status,updated,created,reporter,priority,issuetype",
             }
