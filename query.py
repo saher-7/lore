@@ -10,8 +10,8 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-HF_MODEL = "mistralai/Mistral-7B-Instruct-v0.3"
-HF_API_URL = f"https://router.huggingface.co/hf-inference/models/{HF_MODEL}"
+HF_MODEL = "HuggingFaceH4/zephyr-7b-beta"
+HF_API_URL = f"https://router.huggingface.co/hf-inference/models/{HF_MODEL}/v1/chat/completions"
 NO_RELEVANT_RESULTS_MESSAGE = (
     "I couldn't find anything relevant in your organization's history for that question."
 )
@@ -71,9 +71,6 @@ async def answer_query(question: str) -> str:
     if not results:
         return NO_RELEVANT_RESULTS_MESSAGE
 
-    prompt = build_prompt(question, format_context(results))
-
-    try:
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(
                 HF_API_URL,
@@ -82,14 +79,16 @@ async def answer_query(question: str) -> str:
                     "Content-Type": "application/json",
                 },
                 json={
-                    "inputs": prompt,
-                    "parameters": {
-                        "max_new_tokens": 600,
-                        "temperature": 0.2,
-                        "top_p": 0.9,
-                        "do_sample": True,
-                        "return_full_text": False,
-                    },
+                    "model": HF_MODEL,
+                    "messages": [
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {"role": "user", "content": (
+                            "Context from your organization's Slack and Jira:\n\n"
+                            f"{format_context(results)}\n\n---\n\nQuestion: {question}"
+                        )}
+                    ],
+                    "max_tokens": 600,
+                    "temperature": 0.2,
                 },
             )
     except httpx.TimeoutException:
@@ -117,8 +116,7 @@ async def answer_query(question: str) -> str:
         logger.exception("HuggingFace returned an HTTP error")
         return f"Error contacting HuggingFace API: {exc}"
 
-    if isinstance(data, list) and data:
-        generated = data[0].get("generated_text", "").strip()
-        return generated if generated else "No answer generated."
+    if isinstance(data, dict) and "choices" in data:
+        return data["choices"][0]["message"]["content"].strip()
 
     return "Unexpected response from HuggingFace API."
