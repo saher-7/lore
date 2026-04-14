@@ -1,7 +1,7 @@
 import logging
 import os
 
-import httpx
+from groq import AsyncGroq
 from dotenv import load_dotenv
 
 from db import search_messages
@@ -10,8 +10,7 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-HF_MODEL = "HuggingFaceH4/zephyr-7b-beta"
-HF_API_URL = f"https://router.huggingface.co/hf-inference/models/{HF_MODEL}/v1/chat/completions"
+GROQ_MODEL = "llama3-8b-8192"
 NO_RELEVANT_RESULTS_MESSAGE = (
     "I couldn't find anything relevant in your organization's history for that question."
 )
@@ -30,12 +29,17 @@ Rules:
 - When referencing Slack messages, mention the channel and author.
 """
 
+_groq_client: AsyncGroq | None = None
 
-def get_hf_api_key() -> str:
-    api_key = os.getenv("HF_API_KEY")
-    if not api_key:
-        raise RuntimeError("Missing HF_API_KEY. Lore cannot answer queries without it.")
-    return api_key
+
+def get_groq_client() -> AsyncGroq:
+    global _groq_client
+    if _groq_client is None:
+        api_key = os.getenv("GROQ_API_KEY")
+        if not api_key:
+            raise RuntimeError("Missing GROQ_API_KEY.")
+        _groq_client = AsyncGroq(api_key=api_key)
+    return _groq_client
 
 
 def format_context(results: list) -> str:
@@ -50,17 +54,6 @@ def format_context(results: list) -> str:
     return "\n".join(lines)
 
 
-def build_prompt(question: str, context: str) -> str:
-    user_content = (
-        "Context from your organization's Slack and Jira:\n\n"
-        f"{context}\n\n---\n\nQuestion: {question}"
-    )
-    return (
-        f"<s>[INST] <<SYS>>\n{SYSTEM_PROMPT}\n<</SYS>>\n\n"
-        f"{user_content} [/INST]"
-    )
-
-
 async def answer_query(question: str) -> str:
     try:
         results = await search_messages(question, limit=12)
@@ -71,53 +64,27 @@ async def answer_query(question: str) -> str:
     if not results:
         return NO_RELEVANT_RESULTS_MESSAGE
 
+    context = format_context(results)
+
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.post(
-                HF_API_URL,
-                headers={
-                    "Authorization": f"Bearer {get_hf_api_key()}",
-                    "Content-Type": "application/json",
+        completion = await get_groq_client().chat.completions.create(
+            model=GROQ_MODEL,
+            temperature=0.2,
+            max_tokens=600,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": (
+                        "Context from your organization's Slack and Jira:\n\n"
+                        f"{context}\n\n---\n\nQuestion: {question}"
+                    ),
                 },
-                json={
-                    "model": HF_MODEL,
-                    "messages": [
-                        {"role": "system", "content": SYSTEM_PROMPT},
-                        {"role": "user", "content": (
-                            "Context from your organization's Slack and Jira:\n\n"
-                            f"{format_context(results)}\n\n---\n\nQuestion: {question}"
-                        )}
-                    ],
-                    "max_tokens": 600,
-                    "temperature": 0.2,
-                },
-            )
-    except httpx.TimeoutException:
-        return "The model request timed out. Please try again in 20-30 seconds."
+            ],
+        )
     except Exception as exc:
-        logger.exception("HuggingFace request failed")
-        return f"Error contacting HuggingFace API: {exc}"
+        logger.exception("Groq request failed")
+        return f"Error contacting Groq API: {exc}"
 
-    try:
-        data = response.json()
-    except ValueError:
-        data = None
-
-    if isinstance(data, dict) and "error" in data:
-        error_message = str(data["error"])
-        logger.error("HuggingFace error: %s", error_message)
-        if "loading" in error_message.lower():
-            return "The model is warming up. Wait 20–30 seconds and try again."
-        if response.is_error:
-            return f"Model error: {error_message}"
-
-    try:
-        response.raise_for_status()
-    except httpx.HTTPStatusError as exc:
-        logger.exception("HuggingFace returned an HTTP error")
-        return f"Error contacting HuggingFace API: {exc}"
-
-    if isinstance(data, dict) and "choices" in data:
-        return data["choices"][0]["message"]["content"].strip()
-
-    return "Unexpected response from HuggingFace API."
+    message = completion.choices[0].message.content if completion.choices else None
+    return message.strip() if message else "No answer generated."
